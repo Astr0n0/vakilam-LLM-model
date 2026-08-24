@@ -1,0 +1,50 @@
+{
+    "schema_version": "1.0",
+    "record": {
+        "id": "civil_law_1_current_0",
+        "law_id": "civil_law",
+        "law_name": "قانون مدنی",
+        "category": "civil",
+        "article": "1",
+        "article_persian": "۱",
+        "book": null,
+        "part": null,
+        "chapter": null,
+        "section": null,
+        "version": "اصلاحی ۱۳۷۰/۸/۴",
+        "version_type": "amendment",
+        "version_date": "1370/08/04",
+        "status": "current",
+        "source": "civil-law",
+        "text": "متن اصلی ماده قانونی",
+        "text_normalized": "متن نرمال‌سازی‌شده ماده قانونی"
+    },
+    "allowed_categories": [
+        "civil",
+        "criminal",
+        "civil_procedure",
+        "criminal_procedure",
+        "family",
+        "commercial",
+        "labor",
+        "social_security",
+        "property",
+        "registration",
+        "financial",
+        "cyber",
+        "other"
+    ],
+    "allowed_version_types": [
+        "original",
+        "amendment",
+        "addition",
+        "repealed",
+        "unspecified",
+        "unknown"
+    ],
+    "allowed_statuses": [
+        "current",
+        "historical",
+        "repealed"
+    ]
+}
