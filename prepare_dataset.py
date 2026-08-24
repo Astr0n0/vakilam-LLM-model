@@ -8,7 +8,26 @@ from pathlib import Path
 # Configuration
 # ============================================================
 
-CONFIG_PATH = Path("law-rag/schema/dataset-configs/civil-law.json")
+import argparse
+
+
+def get_config_path():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--config",
+        required=True,
+        help="Dataset config name"
+    )
+
+    args = parser.parse_args()
+
+    return Path(
+        f"law-rag/schema/dataset-configs/{args.config}.json"
+    )
+
+
+CONFIG_PATH = get_config_path()
 
 
 def load_config():
