@@ -1,0 +1,199 @@
+{
+    "manifest_version": "1.1",
+    "corpus_schema_version": "1.0",
+    "targets": [
+        "public_user",
+        "lawyer"
+    ],
+    "statuses": [
+        "existing",
+        "raw_collected",
+        "planned",
+        "processing",
+        "completed"
+    ],
+    "sources": [
+        {
+            "law_id": "civil_law",
+            "law_name": "قانون مدنی",
+            "category": "civil",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "existing",
+            "raw_file": "civil-law.txt",
+            "canonical_file": "civil-law-canonical.json",
+            "chunks_file": "civil-law-chunks.json"
+        },
+        {
+            "law_id": "islamic_penal_code",
+            "law_name": "قانون مجازات اسلامی",
+            "category": "criminal",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "raw_collected",
+            "raw_file": "islamic-penal-code.txt",
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "civil_procedure_code",
+            "law_name": "قانون آیین دادرسی مدنی",
+            "category": "civil_procedure",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "criminal_procedure_code",
+            "law_name": "قانون آیین دادرسی کیفری",
+            "category": "criminal_procedure",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "family_protection_law",
+            "law_name": "قانون حمایت خانواده",
+            "category": "family",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "cheque_law",
+            "law_name": "قانون صدور چک",
+            "category": "financial",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "labor_law",
+            "law_name": "قانون کار",
+            "category": "labor",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "financial_convictions_enforcement_law",
+            "law_name": "قانون نحوه اجرای محکومیت‌های مالی",
+            "category": "financial",
+            "priority": 1,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "commercial_code",
+            "law_name": "قانون تجارت",
+            "category": "commercial",
+            "priority": 2,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "landlord_tenant_law",
+            "law_name": "قانون روابط موجر و مستأجر",
+            "category": "property",
+            "priority": 2,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "registration_law",
+            "law_name": "قانون ثبت اسناد و املاک",
+            "category": "registration",
+            "priority": 2,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "computer_crimes_law",
+            "law_name": "قانون جرایم رایانه‌ای",
+            "category": "cyber",
+            "priority": 2,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        },
+        {
+            "law_id": "civil_liability_law",
+            "law_name": "قانون مسئولیت مدنی",
+            "category": "civil",
+            "priority": 2,
+            "target": [
+                "public_user",
+                "lawyer"
+            ],
+            "status": "planned",
+            "raw_file": null,
+            "canonical_file": null,
+            "chunks_file": null
+        }
+    ]
+}

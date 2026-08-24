@@ -8,8 +8,22 @@ from pathlib import Path
 # Configuration
 # ============================================================
 
-INPUT_PATH = Path("law-rag/data/civil-law.json")
-OUTPUT_PATH = Path("law-rag/data/civil-law-canonical.json")
+CONFIG_PATH = Path("law-rag/schema/dataset-configs/civil-law.json")
+
+
+def load_config():
+    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+CONFIG = load_config()
+
+LAW_ID = CONFIG["law_id"]
+LAW_NAME = CONFIG["law_name"]
+CATEGORY = CONFIG["category"]
+
+INPUT_PATH = Path(CONFIG["source"]["raw"])
+OUTPUT_PATH = Path(CONFIG["source"]["canonical"])
 
 
 # ============================================================
@@ -298,15 +312,17 @@ def build_dataset(data):
 
             item = {
                 "id": (
-                    f"civil_law_"
+                    f"{LAW_ID}_"
                     f"{article}_"
                     f"{status_info['status']}_"
                     f"{status_info['index']}"
                 ),
 
-                "law_id": "civil_law",
+                "law_id": LAW_ID,
 
-                "law_name": "قانون مدنی",
+                "law_name": LAW_NAME,
+
+                "category": CATEGORY,
 
                 "article": article,
 
@@ -320,7 +336,7 @@ def build_dataset(data):
 
                 "status": status_info["status"],
 
-                "source": "civil-law",
+                "source": LAW_ID,
 
                 "text": record["text"],
 
