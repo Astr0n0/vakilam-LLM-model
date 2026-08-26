@@ -1,0 +1,14 @@
+{
+    "law_id": "civil_law",
+    "law_name": "قانون مدنی",
+    "category": "civil",
+    "source": {
+        "raw": "law-rag/data/raw/civil/civil-law.json",
+        "canonical": "law-rag/data/canonical/civil/civil-law-canonical.json"
+    },
+    "metadata": {
+        "version_tracking": true,
+        "status_tracking": true,
+        "supports_historical_versions": true
+    }
+}

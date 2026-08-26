@@ -1,0 +1,14 @@
+{
+    "law_id": "family_law",
+    "law_name": "قانون حمایت خانواده",
+    "category": "family",
+    "source": {
+        "raw": "law-rag/data/raw/family/family-law.json",
+        "canonical": "law-rag/data/canonical/family/family-law-canonical.json"
+    },
+    "metadata": {
+        "version_tracking": true,
+        "status_tracking": true,
+        "supports_historical_versions": true
+    }
+}

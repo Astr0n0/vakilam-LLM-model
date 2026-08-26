@@ -8,8 +8,41 @@ from pathlib import Path
 # Configuration
 # ============================================================
 
-INPUT_PATH = Path("law-rag/data/civil-law.json")
-OUTPUT_PATH = Path("law-rag/data/civil-law-canonical.json")
+import argparse
+
+
+def get_config_path():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--config",
+        required=True,
+        help="Dataset config name"
+    )
+
+    args = parser.parse_args()
+
+    return Path(
+        f"law-rag/schema/dataset-configs/{args.config}.json"
+    )
+
+
+CONFIG_PATH = get_config_path()
+
+
+def load_config():
+    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+CONFIG = load_config()
+
+LAW_ID = CONFIG["law_id"]
+LAW_NAME = CONFIG["law_name"]
+CATEGORY = CONFIG["category"]
+
+INPUT_PATH = Path(CONFIG["source"]["raw"])
+OUTPUT_PATH = Path(CONFIG["source"]["canonical"])
 
 
 # ============================================================
@@ -37,7 +70,7 @@ def normalize_digits(text: str) -> str:
 def normalize_article(article: str) -> str:
     """
     Convert Persian/Arabic digits to English digits.
-
+VERSION_
     Example:
         '۲۱۸' -> '218'
     """
@@ -78,9 +111,20 @@ def normalize_text(text: str) -> str:
 # ============================================================
 
 VERSION_PATTERN = re.compile(
-    r"^(?P<type>اصلاحی|الحاقی|حذف|حذفی|مصوب)"
+    r"^(?P<type>"
+    r"اصلاحی|"
+    r"الحاقی(?:\s+مجدد)?|"
+    r"حذف|"
+    r"حذفی|"
+    r"منسوخه|"
+    r"مصوب"
+    r")"
     r"(?:\s+)?"
-    r"(?P<date>\d{4}/\d{1,2}/\d{1,2})?$"
+    r"(?P<date>"
+    r"[۰-۹٠-٩0-9]{1,4}"
+    r"(?:[/ˏ][۰-۹٠-٩0-9]{1,2})"
+    r"(?:[/ˏ][۰-۹٠-٩0-9]{1,4})"
+    r")?$"
 )
 
 
@@ -121,7 +165,9 @@ def parse_version(version):
             "version_date": None,
         }
 
-    version = str(version).strip()
+    version = normalize_text(
+        str(version)
+    ).strip()
 
     match = VERSION_PATTERN.match(version)
 
@@ -135,11 +181,13 @@ def parse_version(version):
     raw_date = match.group("date")
 
     type_mapping = {
-        "اصلاحی": "amendment",
-        "الحاقی": "addition",
-        "حذف": "repealed",
-        "حذفی": "repealed",
-        "مصوب": "original",
+    "اصلاحی": "amendment",
+    "الحاقی": "addition",
+    "الحاقی مجدد": "addition",
+    "حذف": "repealed",
+    "حذفی": "repealed",
+    "منسوخه": "repealed",
+    "مصوب": "original",
     }
 
     version_type = type_mapping[raw_type]
@@ -147,13 +195,50 @@ def parse_version(version):
     version_date = None
 
     if raw_date:
-        parts = normalize_digits(raw_date).split("/")
+        normalized_date = normalize_digits(
+            raw_date
+        ).replace("ˏ", "/")
 
-        year = parts[0]
-        month = parts[1].zfill(2)
-        day = parts[2].zfill(2)
+        parts = normalized_date.split("/")
 
-        version_date = f"{year}/{month}/{day}"
+        if len(parts) != 3:
+            return {
+                "version_type": "unknown",
+                "version_date": None,
+            }
+
+        first, second, third = parts
+
+        # YYYY/MM/DD
+        #
+        # Example:
+        # 1370/8/14
+        if len(first) == 4:
+            year = first
+            month = second
+            day = third
+
+        # DD/MM/YYYY
+        #
+        # Example:
+        # 24ˏ03ˏ1394
+        elif len(third) == 4:
+            day = first
+            month = second
+            year = third
+
+        else:
+            return {
+                "version_type": "unknown",
+                "version_date": None,
+            }
+
+        month = month.zfill(2)
+        day = day.zfill(2)
+
+        version_date = (
+            f"{year}/{month}/{day}"
+        )
 
     return {
         "version_type": version_type,
@@ -167,47 +252,46 @@ def parse_version(version):
 
 def determine_status(records):
     """
-    Determine the status of each version within one article.
+    Determine the legal status of every version
+    belonging to one article identity.
 
     Rules:
 
-    1. If there is a repealed version and no later amendment,
-       the article is repealed.
+    1. A later repeal overrides an older
+       amendment/addition.
 
-    2. If there are amendment/addition versions,
-       the latest dated amendment/addition is current.
+    2. A later amendment/addition may reactivate
+       an article after an older repeal.
 
-    3. If there are only original/unspecified records,
-       the latest available record is current.
+    3. If no amendment/addition exists, a repeal
+       means the article has no current version.
 
-    4. Unspecified records are NOT automatically current when
-       a dated amendment/repeal exists.
+    4. Historical source records must never be
+       preferred over an equivalent non-historical
+       record.
+
+    5. Unknown version formats are never selected
+       as current.
     """
 
     parsed = []
 
     for index, record in enumerate(records):
-        metadata = parse_version(record.get("version"))
+        metadata = parse_version(
+            record.get("version")
+        )
 
         parsed.append({
             "index": index,
             "record": record,
+            "historical_hint": bool(
+                record.get(
+                    "historical_hint",
+                    False,
+                )
+            ),
             **metadata,
         })
-
-    # --------------------------------------------------------
-    # Repealed versions
-    # --------------------------------------------------------
-
-    repealed = [
-        x for x in parsed
-        if x["version_type"] == "repealed"
-    ]
-
-    amendments = [
-        x for x in parsed
-        if x["version_type"] in {"amendment", "addition"}
-    ]
 
     # --------------------------------------------------------
     # Helper: sortable date
@@ -219,38 +303,181 @@ def determine_status(records):
         if not date:
             return (-1, -1, -1)
 
-        y, m, d = map(int, date.split("/"))
-        return (y, m, d)
+        year, month, day = map(
+            int,
+            date.split("/"),
+        )
+
+        return (
+            year,
+            month,
+            day,
+        )
+
+    def candidate_key(item):
+        """
+        Prefer:
+        1. newer date
+        2. non-historical source
+        3. later record as final tie-breaker
+        """
+
+        return (
+            date_key(item),
+            (
+                1
+                if not item[
+                    "historical_hint"
+                ]
+                else 0
+            ),
+            item["index"],
+        )
 
     # --------------------------------------------------------
-    # Find current record
+    # Classify legal events
+    # --------------------------------------------------------
+
+    repealed = [
+        item
+        for item in parsed
+        if item["version_type"]
+        == "repealed"
+    ]
+
+    amendments = [
+        item
+        for item in parsed
+        if item["version_type"]
+        in {
+            "amendment",
+            "addition",
+        }
+    ]
+
+    base_versions = [
+        item
+        for item in parsed
+        if item["version_type"]
+        in {
+            "original",
+            "unspecified",
+        }
+    ]
+
+    # --------------------------------------------------------
+    # Find candidate current version
+    # --------------------------------------------------------
+
+    current_candidate = None
+
+    if amendments:
+        current_candidate = max(
+            amendments,
+            key=candidate_key,
+        )
+
+    elif base_versions:
+        dated_base_versions = [
+            item
+            for item in base_versions
+            if item["version_date"]
+            is not None
+        ]
+
+        if dated_base_versions:
+            current_candidate = max(
+                dated_base_versions,
+                key=candidate_key,
+            )
+
+        else:
+            non_historical = [
+                item
+                for item in base_versions
+                if not item[
+                    "historical_hint"
+                ]
+            ]
+
+            candidates = (
+                non_historical
+                or base_versions
+            )
+
+            current_candidate = max(
+                candidates,
+                key=candidate_key,
+            )
+
+    # --------------------------------------------------------
+    # Apply repeal chronology
     # --------------------------------------------------------
 
     current_index = None
 
-    if amendments:
-        # Latest amendment/addition is current.
-        latest = max(amendments, key=date_key)
-        current_index = latest["index"]
+    if current_candidate is not None:
 
-    elif not repealed:
-        # No amendment and no repeal.
-        # Use latest dated record.
-        dated = [
-            x for x in parsed
-            if x["version_date"] is not None
-        ]
+        if not repealed:
+            current_index = (
+                current_candidate["index"]
+            )
 
-        if dated:
-            latest = max(dated, key=date_key)
-            current_index = latest["index"]
+        elif (
+            current_candidate[
+                "version_type"
+            ]
+            in {
+                "amendment",
+                "addition",
+            }
+        ):
+            latest_repeal = max(
+                repealed,
+                key=candidate_key,
+            )
 
-        elif parsed:
-            # Only unspecified records.
-            current_index = parsed[-1]["index"]
+            candidate_date = (
+                current_candidate[
+                    "version_date"
+                ]
+            )
+
+            repeal_date = (
+                latest_repeal[
+                    "version_date"
+                ]
+            )
+
+            # A dated amendment/addition is current
+            # only when it is strictly later than
+            # the latest dated repeal.
+            if (
+                candidate_date
+                and repeal_date
+                and date_key(
+                    current_candidate
+                )
+                > date_key(
+                    latest_repeal
+                )
+            ):
+                current_index = (
+                    current_candidate[
+                        "index"
+                    ]
+                )
+
+            # If chronology is ambiguous,
+            # remain conservative and expose
+            # no current version.
+
+        # A base/original version cannot remain
+        # current when a repeal exists and no
+        # later amendment/addition was found.
 
     # --------------------------------------------------------
-    # Assign status
+    # Assign final status
     # --------------------------------------------------------
 
     result = []
@@ -258,17 +485,27 @@ def determine_status(records):
     for item in parsed:
         status = "historical"
 
-        if item["version_type"] == "repealed":
+        if (
+            item["version_type"]
+            == "repealed"
+        ):
             status = "repealed"
 
-        if item["index"] == current_index:
+        if (
+            item["index"]
+            == current_index
+        ):
             status = "current"
 
         result.append({
             "index": item["index"],
             "status": status,
-            "version_type": item["version_type"],
-            "version_date": item["version_date"],
+            "version_type": (
+                item["version_type"]
+            ),
+            "version_date": (
+                item["version_date"]
+            ),
         })
 
     return result
@@ -282,58 +519,158 @@ def build_dataset(data):
 
     grouped = defaultdict(list)
 
+    # --------------------------------------------------------
+    # Group by real article identity
+    # --------------------------------------------------------
+
     for record in data:
-        article = normalize_article(record["article"])
-        grouped[article].append(record)
+
+        article = normalize_article(
+            record["article"]
+        )
+
+        article_suffix = (
+            record.get("article_suffix")
+            or ""
+        ).strip()
+
+        article_identity = (
+            f"{article} {article_suffix}"
+        ).strip()
+
+        grouped[article_identity].append(
+            record
+        )
 
     canonical = []
 
-    for article, records in grouped.items():
+    # --------------------------------------------------------
+    # Build canonical records
+    # --------------------------------------------------------
+
+    for article_identity, records in grouped.items():
 
         statuses = determine_status(records)
 
-        for record, status_info in zip(records, statuses):
+        for record, status_info in zip(
+            records,
+            statuses,
+        ):
+
+            article = normalize_article(
+                record["article"]
+            )
+
+            article_suffix = (
+                record.get("article_suffix")
+                or ""
+            ).strip() or None
+
+            if article_suffix:
+                article_label = (
+                    f"{article} {article_suffix}"
+                )
+            else:
+                article_label = article
+
+            # Stable machine-readable article identity.
+            #
+            # Examples:
+            #
+            # 218
+            # 218_mokarrar
+
+            if article_suffix == "مکرر":
+                article_key = (
+                    f"{article}_mokarrar"
+                )
+            elif article_suffix:
+                article_key = (
+                    f"{article}_"
+                    f"{article_suffix}"
+                )
+            else:
+                article_key = article
 
             version = record.get("version")
 
             item = {
                 "id": (
-                    f"civil_law_"
-                    f"{article}_"
+                    f"{LAW_ID}_"
+                    f"{article_key}_"
                     f"{status_info['status']}_"
                     f"{status_info['index']}"
                 ),
 
-                "law_id": "civil_law",
+                "law_id": LAW_ID,
 
-                "law_name": "قانون مدنی",
+                "law_name": LAW_NAME,
 
+                "category": CATEGORY,
+
+                # Base article number.
                 "article": article,
 
-                "article_persian": str(record["article"]),
+                # Optional legal suffix such as مکرر.
+                "article_suffix": article_suffix,
+
+                # Human-readable canonical identity.
+                #
+                # Example:
+                # 218 مکرر
+                "article_label": article_label,
+
+                # Machine-readable unique identity.
+                #
+                # Example:
+                # 218_mokarrar
+                "article_key": article_key,
+
+                # Original Persian numbering.
+                "article_persian": str(
+                    record["article"]
+                ),
 
                 "version": version,
 
-                "version_type": status_info["version_type"],
+                "version_type": (
+                    status_info["version_type"]
+                ),
 
-                "version_date": status_info["version_date"],
+                "version_date": (
+                    status_info["version_date"]
+                ),
 
-                "status": status_info["status"],
+                "status": (
+                    status_info["status"]
+                ),
 
-                "source": "civil-law",
+                "source": LAW_ID,
 
                 "text": record["text"],
 
-                "text_normalized": normalize_text(record["text"]),
+                "text_normalized": normalize_text(
+                    record["text"]
+                ),
             }
 
             canonical.append(item)
 
-    # Sort by article number and then version date.
+    # --------------------------------------------------------
+    # Stable legal ordering
+    # --------------------------------------------------------
+
     canonical.sort(
         key=lambda x: (
             int(x["article"]),
-            x["version_date"] or "0000/00/00",
+
+            # Base article before its مکرر counterpart.
+            1 if x.get(
+                "article_suffix"
+            ) else 0,
+
+            x["version_date"]
+            or "0000/00/00",
         )
     )
 
@@ -360,10 +697,13 @@ def validate_dataset(dataset):
     for item in dataset:
         statuses[item["status"]] += 1
         version_types[item["version_type"]] += 1
-        articles[item["article"]].append(item)
+        articles[item["article_key"]].append(item)
 
     print(f"Total records: {total}")
-    print(f"Unique articles: {len(articles)}")
+    print(
+        f"Unique article identities: "
+        f"{len(articles)}"
+    )
 
     print()
     print("Statuses:")
@@ -397,11 +737,16 @@ def validate_dataset(dataset):
             articles_without_current.append(article)
 
     print()
-    print(f"Articles with current version: {articles_with_current}")
+    print(
+        "Article identities with current version: "
+        f"{articles_with_current}"
+    )
 
     if articles_without_current:
         print()
-        print("Articles WITHOUT current version:")
+        print(
+            "Article identities WITHOUT current version:"
+        )
         print(
             "  ",
             ", ".join(articles_without_current)
