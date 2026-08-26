@@ -1,0 +1,14 @@
+{
+    "law_id": "islamic_criminal",
+    "law_name": "قانون مجازات اسلامی",
+    "category": "criminal",
+    "source": {
+        "raw": "law-rag/data/raw/criminal/islamic-criminal.json",
+        "canonical": "law-rag/data/canonical/criminal/islamic-criminal-canonical.json"
+    },
+    "metadata": {
+        "version_tracking": true,
+        "status_tracking": true,
+        "supports_historical_versions": true
+    }
+}

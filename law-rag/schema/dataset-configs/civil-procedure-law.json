@@ -1,0 +1,14 @@
+{
+    "law_id": "civil_procedure_law",
+    "law_name": "قانون آیین دادرسی دادگاه‌های عمومی و انقلاب در امور مدنی",
+    "category": "civil_procedure",
+    "source": {
+        "raw": "law-rag/data/raw/civil-procedure/civil-procedure-law.json",
+        "canonical": "law-rag/data/canonical/civil-procedure/civil-procedure-law-canonical.json"
+    },
+    "metadata": {
+        "version_tracking": true,
+        "status_tracking": true,
+        "supports_historical_versions": true
+    }
+}
