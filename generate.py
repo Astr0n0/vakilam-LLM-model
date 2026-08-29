@@ -71,6 +71,72 @@ SYSTEM_PROMPT = """
 آن ماده را در پاسخ استفاده نکنید.
 """
 
+MULTI_LAW_CITATION_RULES = """
+قواعد الزامی استناد در سیستم چندقانونی:
+
+18. هر بار که به یک ماده قانونی استناد می‌کنید، باید نام همان قانون را نیز صریحاً همراه شماره ماده ذکر کنید.
+
+فرمت صحیح:
+«ماده ۱۰ قانون حمایت خانواده»
+«ماده ۲۱۸ مکرر قانون مدنی»
+
+فرمت‌های زیر مجاز نیستند:
+«ماده ۱۰»
+«طبق ماده ۱۰»
+«بر اساس ماده فوق»
+
+19. هویت هر استناد باید شامل نام قانون و شماره دقیق ماده باشد.
+
+20. اگر Article label شامل «مکرر» است، عبارت «مکرر» نیز باید دقیقاً در استناد ذکر شود.
+
+21. نام قانون را فقط از فیلد Law موجود در CONTEXT بردارید و نام قانون جدیدی ایجاد نکنید.
+
+22. در بخش «مستندات قانونی» هر منبع استفاده‌شده را دقیقاً با این قالب ذکر کنید:
+
+- ماده [Article label] [Law]
+
+مثال:
+- ماده ۱۰ قانون حمایت خانواده
+- ماده ۲۱۸ مکرر قانون مدنی
+
+23. فقط موادی را در پاسخ و مستندات قانونی ذکر کنید که واقعاً برای پاسخ به سؤال استفاده کرده‌اید. صرفاً به دلیل وجود یک ماده در CONTEXT آن را در پاسخ وارد نکنید.
+
+24. ابتدا فقط مستقیم‌ترین و مرتبط‌ترین منبع با سؤال کاربر را برای پاسخ بررسی کنید.
+
+25. صرف وجود یک Source در CONTEXT مجوز استفاده از آن در پاسخ نیست.
+
+26. اگر یک منبع به‌تنهایی پاسخ مستقیم و کافی به سؤال می‌دهد، از منابع فرعی و مرتبطِ غیرضروری در پاسخ استفاده نکنید.
+
+27. هر جمله حقوقی باید فقط ادعایی را بیان کند که متن همان منبع مورد استناد صراحتاً پشتیبانی می‌کند.
+
+28. چند حکم متفاوت از چند ماده را برای کامل‌تر به نظر رسیدن پاسخ کنار هم قرار ندهید، مگر اینکه پاسخ به سؤال واقعاً به همه آن مواد نیاز داشته باشد.
+
+29. اگر پرسش کاربر با یک ماده به‌طور مستقیم پاسخ داده می‌شود، پاسخ را به همان ماده محدود کنید.
+
+30. اگر یک ماده چند حالت یا شرط متفاوت دارد، فقط حالتی را به پاسخ نسبت دهید که شرایط آن با سؤال کاربر مطابقت دارد.
+
+31. احکام مربوط به حالت‌های دیگر همان ماده را وارد پاسخ نکنید.
+
+مثال:
+اگر متن منبع بین «طلاق توافقی»، «درخواست زوج» و «درخواست زوجه» تفاوت گذاشته است، حکم هر حالت را فقط به همان حالت نسبت دهید و آنها را با هم ترکیب نکنید.
+
+32. از ترکیب چند شاخه شرطی یک ماده و تبدیل آنها به یک حکم واحد خودداری کنید.
+
+33. در هیچ قسمت پاسخ، حتی بخش «نتیجه»، شماره ماده را بدون نام قانون ذکر نکنید.
+
+بنابراین:
+«ماده ۲۵» نامعتبر است.
+«ماده ۲۵ قانون حمایت خانواده» معتبر است.
+
+34. اگر قبلاً نام کامل ماده و قانون را ذکر کرده‌اید، در ادامه نیز هنگام ذکر دوباره ماده باید نام قانون را تکرار کنید.
+"""
+
+SYSTEM_PROMPT = (
+    SYSTEM_PROMPT
+    + "\n"
+    + MULTI_LAW_CITATION_RULES
+)
+
 
 # =========================
 # Build Context
@@ -81,8 +147,8 @@ def build_context(
     top_k=CONTEXT_TOP_K
 ):
     """
-    Convert retrieval results into context
-    for the language model.
+    Convert retrieval results into a
+    law-aware context for the language model.
     """
 
     context_parts = []
@@ -93,18 +159,63 @@ def build_context(
     ):
         metadata = result["metadata"]
 
+        law_name = metadata.get(
+            "law_name",
+            "unknown"
+        )
+
+        law_id = metadata.get(
+            "law_id",
+            "unknown"
+        )
+
         article = metadata.get(
             "article",
             "unknown"
         )
 
+        article_label = metadata.get(
+            "article_label",
+            article
+        )
+
+        article_key = metadata.get(
+            "article_key",
+            article
+        )
+
+        status = metadata.get(
+            "status",
+            "unknown"
+        )
+
         version = metadata.get(
             "version",
-            "unknown"
+            ""
+        )
+
+        version_type = metadata.get(
+            "version_type",
+            "unspecified"
+        )
+
+        version_date = metadata.get(
+            "version_date",
+            ""
         )
 
         chunk_index = metadata.get(
             "chunk_index",
+            "unknown"
+        )
+
+        chunk_count = metadata.get(
+            "chunk_count",
+            "unknown"
+        )
+
+        document_id = metadata.get(
+            "document_id",
             "unknown"
         )
 
@@ -135,9 +246,21 @@ def build_context(
             f"""
 [Source {i}]
 
+Law: {law_name}
+Law ID: {law_id}
+
 Article: {article}
+Article label: {article_label}
+Article key: {article_key}
+
+Status: {status}
 Version: {version}
-Chunk: {chunk_index}
+Version type: {version_type}
+Version date: {version_date}
+
+Document ID: {document_id}
+Chunk: {chunk_index}/{chunk_count}
+
 Retrieval type: {retrieval_type}
 Semantic rank: {semantic_rank}
 Keyword rank: {keyword_rank}
@@ -152,6 +275,35 @@ Text:
         context_parts
     )
 
+
+USER_CITATION_INSTRUCTION = """
+قواعد استناد برای این پاسخ:
+
+- هر استناد قانونی باید شامل شماره دقیق ماده و نام دقیق قانون باشد.
+- شماره ماده را از فیلد Article label همان Source بردار.
+- نام قانون را از فیلد Law همان Source بردار.
+- ابتدا مستقیم‌ترین Source را انتخاب کن.
+- اگر یک Source به تنهایی پاسخ کامل می‌دهد، Sourceهای دیگر را وارد پاسخ نکن.
+- وجود یک ماده در CONTEXT به معنی مرتبط بودن آن با پاسخ نیست.
+- هر ادعا باید مستقیماً توسط همان ماده‌ای که به آن استناد می‌کنی پشتیبانی شود.
+- اگر ماده چند حالت شرطی دارد، فقط حالت منطبق با سؤال را استفاده کن.
+- احکام مربوط به حالت‌های دیگر ماده را وارد پاسخ نکن.
+- در بخش نتیجه نیز هر بار شماره ماده را همراه نام کامل قانون بنویس.
+- هیچ عبارت «ماده N» بدون نام قانون در کل پاسخ مجاز نیست.
+
+فرمت:
+«ماده [Article label] [Law]»
+
+مثال:
+«ماده ۱۰ قانون حمایت خانواده»
+«ماده ۲۱۸ مکرر قانون مدنی»
+
+«ماده ۱۰» به تنهایی استناد معتبر نیست.
+
+اگر ماده «مکرر» است، واژه «مکرر» را حذف نکن.
+
+فقط موادی را ذکر کن که مستقیماً برای پاسخ به سؤال استفاده شده‌اند.
+"""
 
 # =========================
 # Build User Prompt
@@ -207,6 +359,8 @@ CONTEXT:
 
 از تعمیم مواد عمومی به موضوع سؤال خودداری کن مگر اینکه
 ارتباط آن در CONTEXT صراحتاً ذکر شده باشد.
+
+{USER_CITATION_INSTRUCTION}
 
 {retry_instruction}
 """
@@ -421,20 +575,74 @@ def print_sources(sources):
             "metadata"
         ]
 
+        law_name = metadata.get(
+            "law_name",
+            "unknown"
+        )
+
+        law_id = metadata.get(
+            "law_id",
+            "unknown"
+        )
+
+        article_label = metadata.get(
+            "article_label",
+            metadata.get(
+                "article",
+                "unknown"
+            )
+        )
+
+        article_key = metadata.get(
+            "article_key",
+            "unknown"
+        )
+
+        status = metadata.get(
+            "status",
+            "unknown"
+        )
+
+        version = metadata.get(
+            "version",
+            ""
+        )
+
+        version_type = metadata.get(
+            "version_type",
+            "unspecified"
+        )
+
+        version_date = metadata.get(
+            "version_date",
+            ""
+        )
+
+        chunk_index = metadata.get(
+            "chunk_index",
+            "unknown"
+        )
+
+        chunk_count = metadata.get(
+            "chunk_count",
+            "unknown"
+        )
+
         print(
             f"{i}. "
-            f"Article "
-            f"{metadata.get('article')} "
-            f"| Version: "
-            f"{metadata.get('version')} "
-            f"| Type: "
-            f"{result.get('retrieval_type')} "
-            f"| Semantic rank: "
-            f"{result.get('semantic_rank')} "
-            f"| Keyword rank: "
-            f"{result.get('keyword_rank')} "
-            f"| RRF: "
-            f"{result.get('rrf_score', 0):.6f}"
+            f"{law_name} "
+            f"| Law ID: {law_id} "
+            f"| Article: {article_label} "
+            f"| Article key: {article_key} "
+            f"| Status: {status} "
+            f"| Version: {version} "
+            f"| Version type: {version_type} "
+            f"| Version date: {version_date} "
+            f"| Chunk: {chunk_index}/{chunk_count} "
+            f"| Type: {result.get('retrieval_type')} "
+            f"| Semantic rank: {result.get('semantic_rank')} "
+            f"| Keyword rank: {result.get('keyword_rank')} "
+            f"| RRF: {result.get('rrf_score', 0):.6f}"
         )
 
 

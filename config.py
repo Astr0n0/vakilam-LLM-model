@@ -46,7 +46,7 @@ CHROMA_PATH = os.getenv(
 
 CHROMA_COLLECTION = os.getenv(
     "CHROMA_COLLECTION",
-    "civil_law_v2"
+    "vakilam_legal_current_v1"
 )
 
 

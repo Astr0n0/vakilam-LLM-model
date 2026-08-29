@@ -14,9 +14,9 @@ from config import (
 )
 
 
-# =========================
+# ============================================================
 # Persian / English Digits
-# =========================
+# ============================================================
 
 PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -29,82 +29,230 @@ def normalize_digits(text):
     to English digits.
     """
 
+    if text is None:
+        return ""
+
     translation_table = str.maketrans(
         PERSIAN_DIGITS + ARABIC_DIGITS,
-        ENGLISH_DIGITS + ENGLISH_DIGITS
+        ENGLISH_DIGITS + ENGLISH_DIGITS,
     )
 
-    return text.translate(
+    return str(text).translate(
         translation_table
     )
 
 
-def to_persian_digits(text):
+# ============================================================
+# Persian Text Normalization
+# ============================================================
+
+def normalize_text(text):
     """
-    Convert English and Arabic digits
-    to Persian digits.
-    """
-
-    english_to_persian = str.maketrans(
-        "0123456789",
-        "۰۱۲۳۴۵۶۷۸۹"
-    )
-
-    arabic_to_persian = str.maketrans(
-        "٠١٢٣٤٥٦٧٨٩",
-        "۰۱۲۳۴۵۶۷۸۹"
-    )
-
-    text = text.translate(
-        english_to_persian
-    )
-
-    text = text.translate(
-        arabic_to_persian
-    )
-
-    return text
-
-
-# =========================
-# Extract Article Number
-# =========================
-
-def extract_article_number(query):
-    """
-    Detect article numbers such as:
-
-    ماده ۱۰۶۷
-    ماده‌ی ۱۰۶۷
-    ماده 1067
-    Article 1067
-    article 1067
+    Normalize Persian / Arabic text
+    for matching and BM25.
     """
 
-    normalized_query = normalize_digits(
+    if not text:
+        return ""
+
+    text = normalize_digits(text)
+
+    # Arabic Yeh -> Persian Yeh
+    text = text.replace(
+        "ي",
+        "ی",
+    )
+
+    # Arabic Kaf -> Persian Kaf
+    text = text.replace(
+        "ك",
+        "ک",
+    )
+
+    # Remove Arabic diacritics
+    text = re.sub(
+        r"[\u064B-\u065F\u0670]",
+        "",
+        text,
+    )
+
+    # Normalize half-space
+    text = text.replace(
+        "\u200c",
+        " ",
+    )
+
+    # Normalize whitespace
+    text = re.sub(
+        r"\s+",
+        " ",
+        text,
+    )
+
+    return text.strip()
+
+
+def tokenize_persian(text):
+    """
+    Simple tokenization for Persian
+    legal text.
+    """
+
+    text = normalize_text(text)
+
+    return re.findall(
+        r"[\w\u0600-\u06FF]+",
+        text,
+    )
+
+
+# ============================================================
+# Supported Laws
+# ============================================================
+
+LAW_ALIASES = {
+    "civil_law": (
+        "قانون مدنی",
+    ),
+
+    "family_law": (
+    "قانون حمایت از خانواده",
+    "قانون حمایت خانواده",
+    "حمایت از خانواده",
+    "حمایت خانواده",
+    "قانون خانواده",
+    ),
+
+    "islamic_criminal": (
+        "قانون مجازات اسلامی",
+        "مجازات اسلامی",
+        "قانون مجازات",
+    ),
+
+    "civil_procedure_law": (
+        "قانون آیین دادرسی مدنی",
+        "آیین دادرسی مدنی",
+        "آیین دادرسی دادگاه های عمومی و انقلاب در امور مدنی",
+        "آیین دادرسی دادگاه‌های عمومی و انقلاب در امور مدنی",
+        "دادرسی مدنی",
+    ),
+
+    "criminal_procedure_law": (
+        "قانون آیین دادرسی کیفری",
+        "آیین دادرسی کیفری",
+        "دادرسی کیفری",
+    ),
+}
+
+
+def detect_law_ids(query):
+    """
+    Detect explicitly mentioned laws.
+
+    Returns:
+        list[str]
+
+    Empty list means that the query did
+    not explicitly restrict the search
+    to a particular law.
+    """
+
+    normalized_query = normalize_text(
+        query
+    )
+
+    detected = []
+
+    for law_id, aliases in (
+        LAW_ALIASES.items()
+    ):
+        for alias in aliases:
+            normalized_alias = (
+                normalize_text(alias)
+            )
+
+            if (
+                normalized_alias
+                in normalized_query
+            ):
+                detected.append(
+                    law_id
+                )
+                break
+
+    return detected
+
+
+# ============================================================
+# Article Reference Detection
+# ============================================================
+
+def extract_article_reference(query):
+    """
+    Detect article references such as:
+
+        ماده ۱۰
+        ماده‌ی ۱۰
+        ماده 218
+        ماده ۲۱۸ مکرر
+        Article 218
+
+    Returns:
+        {
+            "article": "218",
+            "article_suffix": "مکرر" | None,
+            "article_key": "218_mokarrar" | "218"
+        }
+
+    or None.
+    """
+
+    normalized_query = normalize_text(
         query
     )
 
     pattern = (
-        r"(?:ماده|ماده‌ی|مادهٔ|article)"
-        r"\s*[-‌]?\s*(\d+)"
+        r"(?:ماده|ماده ی|مادهٔ|article)"
+        r"\s*[-‌]?\s*"
+        r"(?P<article>\d+)"
+        r"(?:\s+(?P<suffix>مکرر))?"
     )
 
     match = re.search(
         pattern,
         normalized_query,
-        flags=re.IGNORECASE
+        flags=re.IGNORECASE,
     )
 
-    if match:
-        return match.group(1)
+    if not match:
+        return None
 
-    return None
+    article = match.group(
+        "article"
+    )
+
+    suffix = match.group(
+        "suffix"
+    )
+
+    if suffix == "مکرر":
+        article_key = (
+            f"{article}_mokarrar"
+        )
+    else:
+        article_key = article
+        suffix = None
+
+    return {
+        "article": article,
+        "article_suffix": suffix,
+        "article_key": article_key,
+    }
 
 
-# =========================
-# Connect to ChromaDB
-# =========================
+# ============================================================
+# ChromaDB
+# ============================================================
 
 client = chromadb.PersistentClient(
     path=CHROMA_PATH
@@ -115,445 +263,341 @@ collection = client.get_collection(
 )
 
 
-# =========================
-# Legal Version Helpers
-# =========================
+# ============================================================
+# Result Helpers
+# ============================================================
 
-def is_deleted_version(version):
-    """
-    Check whether a legal version
-    is marked as deleted.
-    """
-
-    if not version:
-        return False
+def is_current_result(result):
+    metadata = result.get(
+        "metadata"
+    ) or {}
 
     return (
-        version.startswith("حذفی")
-        or version.startswith("حذف")
+        metadata.get("status")
+        == "current"
     )
 
 
-def version_date(version):
+def result_identity(result):
     """
-    Extract the date from a version string.
+    Return the globally unique legal
+    article identity.
 
-    Examples:
-        اصلاحی ۱۳۸۱/۴/۱
-        مصوب ۱۳۰۷/۲/۱۸
+    Example:
 
-    Returns:
-        tuple(year, month, day)
-        or None
+        ("civil_law", "10")
+        ("family_law", "10")
+        ("civil_law", "218_mokarrar")
+
+    Article number alone is NOT a safe
+    identity in a multi-law corpus.
     """
 
-    if not version:
+    metadata = result.get(
+        "metadata"
+    ) or {}
+
+    law_id = metadata.get(
+        "law_id"
+    )
+
+    article_key = metadata.get(
+        "article_key"
+    )
+
+    if (
+        law_id is None
+        or article_key is None
+    ):
         return None
-
-    normalized = normalize_digits(
-        version
-    )
-
-    match = re.search(
-        r"(\d{3,4})/(\d{1,2})/(\d{1,2})",
-        normalized
-    )
-
-    if not match:
-        return None
-
-    year = int(
-        match.group(1)
-    )
-
-    month = int(
-        match.group(2)
-    )
-
-    day = int(
-        match.group(3)
-    )
 
     return (
-        year,
-        month,
-        day
+        law_id,
+        article_key,
     )
 
 
-def select_current_version(results):
-    """
-    Select the legally relevant
-    version of an article.
-
-    Priority:
-    1. current
-    2. latest dated version
-
-    Deleted versions are ignored.
-    """
-
-    if not results:
-        return []
-
-    # -------------------------
-    # Remove Deleted Versions
-    # -------------------------
-
-    valid_results = []
-
-    for result in results:
-        version = result[
-            "metadata"
-        ].get(
-            "version",
-            ""
-        )
-
-        if is_deleted_version(
-            version
-        ):
-            continue
-
-        valid_results.append(
-            result
-        )
-
-    if not valid_results:
-        return []
-
-    # -------------------------
-    # Prefer Current Version
-    # -------------------------
-
-    current_results = [
-        result
-        for result in valid_results
-        if result[
-            "metadata"
-        ].get(
-            "version"
-        ) == "current"
-    ]
-
-    if current_results:
-        return current_results
-
-    # -------------------------
-    # Latest Dated Version
-    # -------------------------
-
-    dated_results = []
-
-    for result in valid_results:
-        version = result[
-            "metadata"
-        ].get("version",
-            ""
-        )
-
-        date = version_date(
-            version
-        )
-
-        if date is not None:
-            dated_results.append(
-                (
-                    date,
-                    result
-                )
-            )
-
-    if not dated_results:
-        return []
-
-    dated_results.sort(
-        key=lambda item: item[0],
-        reverse=True
-    )
-
-    return [
-        dated_results[0][1]
-    ]
-
-
-# =========================
-# Persian Text Normalization
-# =========================
-
-def normalize_text(text):
-    """
-    Normalize Persian / Arabic text
-    for keyword matching.
-    """
-
-    if not text:
-        return ""
-
-    text = normalize_digits(
-        text
-    )
-
-    # Arabic Yeh -> Persian Yeh
-    text = text.replace(
-        "ي",
-        "ی"
-    )
-
-    # Arabic Kaf -> Persian Kaf
-    text = text.replace(
-        "ك",
-        "ک"
-    )
-
-    # Remove Arabic diacritics
-    text = re.sub(
-        r"[\u064B-\u065F\u0670]",
-        "",
-        text
-    )
-
-    # Normalize half-space
-    text = text.replace(
-        "\u200c",
-        " "
-    )
-
-    # Normalize whitespace
-    text = re.sub(
-        r"\s+",
-        " ",
-        text
-    )
-
-    return text.strip()
-
-
-def tokenize_persian(text):
-    """
-    Simple tokenization
-    for Persian legal text.
-    """
-
-    text = normalize_text(
-        text
-    )
-
-    return re.findall(
-        r"[\w\u0600-\u06FF]+",
-        text
-    )
-
-
-# =========================
+# ============================================================
 # Exact Article Search
-# =========================
+# ============================================================
 
 def exact_article_search(
-    article_number
+    article_reference,
+    law_ids=None,
 ):
     """
-    Retrieve an exact legal article
-    by article number.
+    Exact lookup by canonical article_key.
+
+    If law_ids is empty, return matching
+    articles from every law.
+
+    Example:
+
+        ماده 10
+
+    may return:
+
+        civil_law / 10
+        family_law / 10
+        islamic_criminal / 10
+        ...
     """
 
-    article_number_persian = (
-        to_persian_digits(
-            article_number
-        )
+    if law_ids is None:
+        law_ids = []
+
+    article_key = (
+        article_reference[
+            "article_key"
+        ]
     )
 
     exact = collection.get(
         where={
-            "article":
-                article_number_persian
+            "article_key": article_key
         },
         include=[
             "documents",
-            "metadatas"
-        ]
+            "metadatas",
+        ],
     )
 
-    exact_results = []
+    results = []
 
-    if not exact["ids"]:
-        return []
-
-    for i in range(
+    for index in range(
         len(exact["ids"])
     ):
-        exact_results.append({
-            "id":
-                exact["ids"][i],
-            "document":
-                exact["documents"][i],
-            "metadata":
-                exact["metadatas"][i],
-            "distance":
-                0.0,
-            "retrieval_type":
-                "exact"
-        })
+        metadata = (
+            exact["metadatas"][index]
+            or {}
+        )
 
-    return select_current_version(
-        exact_results
+        # Current corpus safety guard.
+        if (
+            metadata.get("status")
+            != "current"
+        ):
+            continue
+
+        if (
+            law_ids
+            and metadata.get("law_id")
+            not in law_ids
+        ):
+            continue
+
+        results.append(
+            {
+                "id": (
+                    exact["ids"][index]
+                ),
+
+                "document": (
+                    exact[
+                        "documents"
+                    ][index]
+                ),
+
+                "metadata": metadata,
+
+                "distance": 0.0,
+
+                "retrieval_type": (
+                    "exact"
+                ),
+            }
+        )
+
+    results.sort(
+        key=lambda result: (
+            result["metadata"].get(
+                "law_id",
+                "",
+            ),
+            int(
+                result["metadata"].get(
+                    "chunk_index",
+                    0,
+                )
+            ),
+        )
     )
 
+    return results
 
-# =========================
+
+def build_chroma_where(law_ids=None):
+    """
+    Build a Chroma metadata filter.
+
+    Always restrict retrieval to current law.
+
+    If the user explicitly mentions one or
+    more laws, restrict retrieval to them.
+    """
+
+    if not law_ids:
+        return {
+            "status": "current"
+        }
+
+    if len(law_ids) == 1:
+        return {
+            "$and": [
+                {
+                    "status": "current"
+                },
+                {
+                    "law_id": law_ids[0]
+                },
+            ]
+        }
+
+    return {
+        "$and": [
+            {
+                "status": "current"
+            },
+            {
+                "law_id": {
+                    "$in": law_ids
+                }
+            },
+        ]
+    }
+
+
+# ============================================================
 # Semantic Search
-# =========================
+# ============================================================
 
 def semantic_search(
     query,
-    top_k=SEMANTIC_TOP_K
+    top_k=SEMANTIC_TOP_K,
+    law_ids=None,
 ):
     """
-    Semantic search using
-    Qwen embeddings and ChromaDB.
+    Semantic search across all current
+    laws using Qwen embeddings.
     """
 
     response = ollama.embeddings(
         model=EMBEDDING_MODEL,
-        prompt=query
-    )
+        prompt=query,)
 
-    query_embedding = response[
-        "embedding"
-    ]
+    query_embedding = (
+        response["embedding"]
+    )
 
     semantic = collection.query(
         query_embeddings=[
             query_embedding
         ],
-        n_results=top_k
+        n_results=top_k,
+        where=build_chroma_where(
+            law_ids
+        ),
+        include=[
+            "documents",
+            "metadatas",
+            "distances",
+        ],
     )
 
-    raw_results = []
+    results = []
 
-    for i in range(
-        len(
-            semantic[
-                "documents"
-            ][0]
-        )
+    if not semantic["ids"]:
+        return results
+
+    for index in range(
+        len(semantic["ids"][0])
     ):
-        raw_results.append({
-            "id":
+        metadata = (
+            semantic[
+                "metadatas"
+            ][0][index]
+            or {}
+        )
+
+        result = {
+            "id": (
                 semantic[
                     "ids"
-                ][0][i],
-            "document":
+                ][0][index]
+            ),
+
+            "document": (
                 semantic[
                     "documents"
-                ][0][i],
-            "metadata":
-                semantic[
-                    "metadatas"
-                ][0][i],
-            "distance":
+                ][0][index]
+            ),
+
+            "metadata": metadata,
+
+            "distance": (
                 semantic[
                     "distances"
-                ][0][i],
-            "retrieval_type":
+                ][0][index]
+            ),
+
+            "retrieval_type": (
                 "semantic"
-        })
+            ),
+        }
 
-    # -------------------------
-    # Group by Article
-    # -------------------------
-
-    results_by_article = {}
-
-    for result in raw_results:
-        article = result[
-            "metadata"
-        ].get(
-            "article"
-        )
-
-        if article is None:
-            continue
-
-        if article not in (
-            results_by_article
-        ):
-            results_by_article[
-                article
-            ] = []
-
-        results_by_article[
-            article].append(
+        # Defensive check.
+        if is_current_result(
             result
-        )
-
-    # -------------------------
-    # Resolve Current Version
-    # -------------------------
-
-    final_results = []
-
-    for results in (
-        results_by_article.values()
-    ):
-        selected = (
-            select_current_version(
-                results
+        ):
+            results.append(
+                result
             )
-        )
 
-        final_results.extend(
-            selected
-        )
-
-    return final_results
+    return results
 
 
-# =========================
-# Keyword Search
-# =========================
+# ============================================================
+# Keyword / BM25 Search
+# ============================================================
 
 def keyword_search(
     query,
-    top_k=KEYWORD_TOP_K
+    top_k=KEYWORD_TOP_K,
+    law_ids=None,
 ):
     """
-    BM25 keyword search
-    over legal articles.
+    BM25 keyword search over all current
+    legal chunks.
     """
 
     all_data = collection.get(
+        where=build_chroma_where(
+            law_ids
+        ),
         include=[
             "documents",
-            "metadatas"
-        ]
+            "metadatas",
+        ],
     )
 
-    documents = all_data[
-        "documents"
-    ]
+    documents = (
+        all_data["documents"]
+    )
 
-    metadatas = all_data[
-        "metadatas"
-    ]
+    metadatas = (
+        all_data["metadatas"]
+    )
 
-    ids = all_data[
-        "ids"
-    ]
+    ids = all_data["ids"]
 
     if not documents:
         return []
-
-    # -------------------------
-    # Build BM25 Corpus
-    # -------------------------
 
     tokenized_corpus = [
         tokenize_persian(
             document
         )
-        for document
-        in documents
+        for document in documents
     ]
 
     bm25 = BM25Okapi(
@@ -577,107 +621,64 @@ def keyword_search(
         range(
             len(scores)
         ),
-        key=lambda i: scores[i],
-        reverse=True
+        key=lambda index:
+            scores[index],
+        reverse=True,
     )
 
-    raw_results = []
+    results = []
 
     for index in (
         ranked_indices[:top_k]
     ):
-        raw_results.append({
-            "id":
-                ids[index],
-            "document":
-                documents[index],
-            "metadata":
-                metadatas[index],
-            "keyword_score":
-                float(
-                    scores[index]
-                ),
-            "distance":
-                None,
-            "retrieval_type":
+        metadata = (
+            metadatas[index]
+            or {}
+        )
+
+        result = {
+            "id": ids[index],
+
+            "document": (
+                documents[index]
+            ),
+
+            "metadata": metadata,
+
+            "keyword_score": float(
+                scores[index]
+            ),
+
+            "distance": None,
+
+            "retrieval_type": (
                 "keyword"
-        })
+            ),
+        }
 
-    # -------------------------
-    # Group by Article
-    # -------------------------
-
-    results_by_article = {}
-
-    for result in raw_results:
-        article = result[
-            "metadata"
-        ].get(
-            "article"
-        )
-
-        if article is None:
-            continue
-
-        if article not in (
-            results_by_article
-        ):
-            results_by_article[
-                article
-            ] = []
-
-        results_by_article[
-            article
-        ].append(
+        if is_current_result(
             result
-        )
-
-    # -------------------------
-    # Resolve Current Version
-    # -------------------------
-
-    final_results = []
-
-    for results in (
-        results_by_article.values()
-    ):
-        selected = (
-            select_current_version(
-                results
+        ):
+            results.append(
+                result
             )
-        )
 
-        final_results.extend(
-            selected
-        )
-
-    final_results.sort(
-        key=lambda item:
-            item["keyword_score"],
-        reverse=True
-    )
-
-    return final_results[
-        :top_k
-    ]
+    return results
 
 
-# =========================
+# ============================================================
 # Reciprocal Rank Fusion
-# =========================
+# ============================================================
 
 def reciprocal_rank_fusion(
     semantic_results,
     keyword_results,
     exact_results=None,
-    k=60
+    k=60,
 ):
     """
     Combine semantic and keyword rankings
     using Reciprocal Rank Fusion (RRF).
-
-    RRF score:
-        1 / (k + rank)
 
     Exact article matches always receive
     highest priority.
@@ -688,160 +689,105 @@ def reciprocal_rank_fusion(
 
     fused = {}
 
-    # -------------------------
+    # --------------------------------------------------------
     # Exact Results
-    # -------------------------
+    # --------------------------------------------------------
 
     for result in exact_results:
-        result_id = result[
-            "id"
-        ]
+        result_id = result["id"]
 
         if result_id not in fused:
-            fused[
-                result_id
-            ] = {
-                "result":
-                    result,
-                "rrf_score":
-                    0.0,
-                "semantic_rank":
-                    None,
-                "keyword_rank":
-                    None,
-                "exact":
-                    True
-            }
-
-    #-------------------------
+            fused[result_id] = {
+                "result": result,
+                "rrf_score": 0.0,
+                "semantic_rank": None,
+                "keyword_rank": None,
+                "exact": True,
+            }# --------------------------------------------------------
     # Semantic Ranking
-    # -------------------------
+    # --------------------------------------------------------
 
     for rank, result in enumerate(
         semantic_results,
-        start=1
+        start=1,
     ):
-        result_id = result[
-            "id"
-        ]
+        result_id = result["id"]
 
         if result_id not in fused:
-            fused[
-                result_id
-            ] = {
-                "result":
-                    result,
-                "rrf_score":
-                    0.0,
-                "semantic_rank":
-                    None,
-                "keyword_rank":
-                    None,
-                "exact":
-                    False
+            fused[result_id] = {
+                "result": result,
+                "rrf_score": 0.0,
+                "semantic_rank": None,
+                "keyword_rank": None,
+                "exact": False,
             }
 
         fused[
             result_id
-        ][
-            "rrf_score"
-        ] += (
-            1.0
-            / (
-                k
-                + rank
-            )
+        ]["rrf_score"] += (
+            1.0 / (k + rank)
         )
 
         fused[
             result_id
-        ][
-            "semantic_rank"
-        ] = rank
+        ]["semantic_rank"] = rank
 
-    # -------------------------
+    # --------------------------------------------------------
     # Keyword Ranking
-    # -------------------------
+    # --------------------------------------------------------
 
     for rank, result in enumerate(
         keyword_results,
-        start=1
+        start=1,
     ):
-        result_id = result[
-            "id"
-        ]
+        result_id = result["id"]
 
         if result_id not in fused:
-            fused[
-                result_id
-            ] = {
-                "result":
-                    result,
-                "rrf_score":
-                    0.0,
-                "semantic_rank":
-                    None,
-                "keyword_rank":
-                    None,
-                "exact":
-                    False
+            fused[result_id] = {
+                "result": result,
+                "rrf_score": 0.0,
+                "semantic_rank": None,
+                "keyword_rank": None,
+                "exact": False,
             }
 
         fused[
             result_id
-        ][
-            "rrf_score"
-        ] += (
-            1.0
-            / (
-                k
-                + rank
-            )
+        ]["rrf_score"] += (
+            1.0 / (k + rank)
         )
 
         fused[
             result_id
-        ][
-            "keyword_rank"
-        ] = rank
-
-    # -------------------------
-    # Sort
-    # -------------------------
+        ]["keyword_rank"] = rank
 
     ranked = sorted(
         fused.values(),
         key=lambda item: (
             item["exact"],
-            item["rrf_score"]
+            item["rrf_score"],
         ),
-        reverse=True
+        reverse=True,
     )
 
     final_results = []
 
     for item in ranked:
-        result = item[
-            "result"
-        ].copy()
+        result = (
+            item["result"].copy()
+        )
 
-        result[
-            "rrf_score"
-        ] = item[
-            "rrf_score"
-        ]
+        result["rrf_score"] = (
+            item["rrf_score"]
+        )
 
-        result[
-            "semantic_rank"
-        ] = item[
-            "semantic_rank"
-        ]
+        result["semantic_rank"] = (
+            item["semantic_rank"]
+        )
 
-        result[
-            "keyword_rank"
-        ] = item[
-            "keyword_rank"
-        ]
+        result["keyword_rank"] = (
+            item["keyword_rank"]
+        )
 
         final_results.append(
             result
@@ -852,23 +798,24 @@ def reciprocal_rank_fusion(
     ]
 
 
-# =========================
-# Main Retrieval Function
-# =========================
+# ============================================================
+# Main Retrieval
+# ============================================================
 
 def retrieve(query):
     """
-    Main retrieval pipeline.
+    Main multi-law retrieval pipeline.
 
-    Exact article query:
-        Exact lookup
+    Explicit article reference:
+        Exact lookup using article_key
+        and optional detected law.
 
-    Normal query:
+    Normal legal question:
         Semantic search
         +
-        BM25 keyword search
+        BM25
         +
-        Reciprocal Rank Fusion
+        RRF
     """
 
     if not query:
@@ -879,8 +826,14 @@ def retrieve(query):
     if not query:
         return []
 
-    article_number = (
-        extract_article_number(
+    article_reference = (
+        extract_article_reference(
+            query
+        )
+    )
+
+    detected_law_ids = (
+        detect_law_ids(
             query
         )
     )
@@ -889,63 +842,62 @@ def retrieve(query):
     semantic_results = []
     keyword_results = []
 
-    # -------------------------
+    # --------------------------------------------------------
     # Exact Article Lookup
-    # -------------------------
+    # --------------------------------------------------------
 
-    if article_number is not None:
+    if article_reference is not None:
         exact_results = (
             exact_article_search(
-                article_number
+                article_reference,
+                law_ids=(
+                    detected_law_ids
+                ),
             )
         )
 
-    # -------------------------
+    # --------------------------------------------------------
     # Normal Hybrid Search
-    # -------------------------
+    # --------------------------------------------------------
 
     else:
         semantic_results = (
             semantic_search(
                 query,
-                top_k=SEMANTIC_TOP_K
+                top_k=SEMANTIC_TOP_K,
+                law_ids=detected_law_ids,
             )
         )
 
         keyword_results = (
             keyword_search(
                 query,
-                top_k=KEYWORD_TOP_K
+                top_k=KEYWORD_TOP_K,
+                law_ids=detected_law_ids,
             )
         )
 
-    merged_results = (
-        reciprocal_rank_fusion(
-            semantic_results=
-                semantic_results,
-            keyword_results=
-                keyword_results,
-            exact_results=
-                exact_results
-        )
+    return reciprocal_rank_fusion(
+        semantic_results=(
+            semantic_results
+        ),
+        keyword_results=(
+            keyword_results
+        ),
+        exact_results=(
+            exact_results
+        ),
     )
 
-    return merged_results
 
-
-# =========================
+# ============================================================
 # Diagnostics
-# =========================
+# ============================================================
 
 def print_results(
     query,
-    results
+    results,
 ):
-    """
-    Print retrieval results
-    for manual testing.
-    """
-
     print()
     print("=" * 70)
     print("QUERY")
@@ -965,57 +917,100 @@ def print_results(
         )
         return
 
-    for i, result in enumerate(
+    for index, result in enumerate(
         results,
-        start=1
+        start=1,
     ):
-        metadata = result[
-            "metadata"
-        ]
+        metadata = (
+            result["metadata"]
+        )
+
+        identity = (
+            result_identity(
+                result
+            )
+        )
 
         print()
         print(
-            f"Result #{i}"
+            f"Result #{index}"
         )
         print("-" * 70)
 
         print(
-            f"Article: "
-            f"{metadata.get('article')}"
+            "Law: "
+            f"{metadata.get('law_name')}"
         )
 
         print(
-            f"Version: "
+            "Law ID: "
+            f"{metadata.get('law_id')}"
+        )
+
+        print(
+            "Article: "
+            f"{metadata.get('article_label')}"
+        )
+
+        print(
+            "Article key: "
+            f"{metadata.get('article_key')}"
+        )
+
+        print(
+            "Identity: "
+            f"{identity}"
+        )
+
+        print(
+            "Status: "
+            f"{metadata.get('status')}"
+        )
+
+        print(
+            "Version: "
             f"{metadata.get('version')}"
         )
 
         print(
-            f"Chunk: "
-            f"{metadata.get('chunk_index')}"
+            "Version type: "
+            f"{metadata.get('version_type')}"
         )
 
         print(
-            f"Retrieval type: "
+            "Version date: "
+            f"{metadata.get('version_date')}"
+        )
+
+        print(
+            "Chunk: "
+            f"{metadata.get('chunk_index')}"
+            "/"
+            f"{metadata.get('chunk_count')}"
+        )
+
+        print(
+            "Retrieval type: "
             f"{result.get('retrieval_type')}"
         )
 
         print(
-            f"Semantic rank: "
+            "Semantic rank: "
             f"{result.get('semantic_rank')}"
         )
 
         print(
-            f"Keyword rank: "
+            "Keyword rank: "
             f"{result.get('keyword_rank')}"
         )
 
         print(
-            f"RRF score: "
+            "RRF score: "
             f"{result.get('rrf_score', 0):.6f}"
         )
 
         print(
-            f"Distance: "
+            "Distance: "
             f"{result.get('distance')}"
         )
 
@@ -1025,14 +1020,14 @@ def print_results(
         print(
             result.get(
                 "document",
-                ""
+                "",
             )
         )
 
 
-# =========================
+# ============================================================
 # Command-line Test
-# =========================
+# ============================================================
 
 if __name__ == "__main__":
 
@@ -1052,5 +1047,5 @@ if __name__ == "__main__":
 
     print_results(
         query,
-        results
+        results,
     )
