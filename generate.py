@@ -6,6 +6,7 @@ from retrieve import retrieve
 from scope_guard import classify_scope
 from grounding_validator import validate_grounding
 from answer_relevance_validator import validate_answer_relevance
+from context_selector import select_context_sources
 
 from config import (
     CONTEXT_TOP_K,
@@ -516,15 +517,27 @@ def generate_answer(query):
         }
 
     # -------------------------
-    # Context
+    # Context Selection
     # -------------------------
 
-    sources = results[
-        :CONTEXT_TOP_K
-    ]
+    sources = select_context_sources(
+        query,
+        results
+    )
+
+    if not sources:
+        return {
+            "answer": (
+                "اطلاعات کافی در منابع موجود "
+                "برای پاسخ دقیق به این پرسش وجود ندارد."
+            ),
+            "sources": [],
+            "status": "insufficient_context"
+        }
 
     context = build_context(
-        sources
+        sources,
+        top_k=len(sources)
     )
 
     # -------------------------
