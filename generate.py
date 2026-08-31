@@ -4,6 +4,8 @@ from answerability import classify_answerability
 from citation_validator import validate_citations
 from retrieve import retrieve
 from scope_guard import classify_scope
+from grounding_validator import validate_grounding
+from answer_relevance_validator import validate_answer_relevance
 
 from config import (
     CONTEXT_TOP_K,
@@ -312,13 +314,32 @@ USER_CITATION_INSTRUCTION = """
 def build_user_prompt(
     query,
     context,
-    retry=False
+    retry=False,
+    validation_feedback=None
 ):
     """
     Build the prompt used for answer generation.
     """
 
     retry_instruction = ""
+
+    feedback_instruction = ""
+
+    if validation_feedback:
+        feedback_instruction = f"""
+    پاسخ قبلی توسط Validator رد شده است.
+
+    مشکلات شناسایی‌شده:
+
+    {validation_feedback}
+
+    در پاسخ جدید:
+
+    - تمام بخش‌های جاافتاده سؤال را صریحاً پاسخ بده.
+    - موضوعات نامرتبط مشخص‌شده را حذف کن.
+    - فقط از Sourceهایی استفاده کن که مستقیماً برای پاسخ لازم هستند.
+    - از تکرار خطاهای پاسخ قبلی خودداری کن.
+    """
 
     if retry:
         retry_instruction = """
@@ -361,7 +382,7 @@ CONTEXT:
 ارتباط آن در CONTEXT صراحتاً ذکر شده باشد.
 
 {USER_CITATION_INSTRUCTION}
-
+{feedback_instruction}
 {retry_instruction}
 """
 
@@ -373,7 +394,8 @@ CONTEXT:
 def generate_once(
     query,
     context,
-    retry=False
+    retry=False,
+    validation_feedback=None
 ):
     """
     Generate one candidate answer.
@@ -382,7 +404,8 @@ def generate_once(
     user_prompt = build_user_prompt(
         query=query,
         context=context,
-        retry=retry
+        retry=retry,
+        validation_feedback=validation_feedback
     )
 
     response = ollama.chat(
@@ -508,6 +531,8 @@ def generate_answer(query):
     # Generation + Citation Validation
     # -------------------------
 
+    validation_feedback = None
+
     for attempt in range(
         MAX_GENERATION_ATTEMPTS
     ):
@@ -516,20 +541,160 @@ def generate_answer(query):
         answer = generate_once(
             query=query,
             context=context,
-            retry=retry
+            retry=retry,
+            validation_feedback=validation_feedback
         )
+
+        # -------------------------
+        # Citation Validation
+        # -------------------------
 
         citation_result = validate_citations(
             answer,
             sources
         )
 
-        if citation_result["valid"]:
-            return {
-                "answer": answer,
-                "sources": sources,
-                "status": "answered"
-            }
+        if not citation_result["valid"]:
+
+            feedback_parts = [
+                "مشکل در استنادهای قانونی."
+            ]
+
+            if citation_result.get(
+                "missing_citations"
+            ):
+                feedback_parts.append(
+                    "پاسخ فاقد استناد قانونی معتبر است."
+                )
+
+            ambiguous = citation_result.get(
+                "ambiguous_citations",
+                set()
+            )
+
+            if ambiguous:
+                feedback_parts.append(
+                    "برخی مواد بدون نام دقیق قانون ذکر شده‌اند: "
+                    + str(sorted(ambiguous))
+                )
+
+            invalid = citation_result.get(
+                "invalid_citations",
+                set()
+            )
+
+            if invalid:
+                feedback_parts.append(
+                    "برخی استنادها در منابع ارائه‌شده وجود ندارند: "
+                    + str(sorted(invalid))
+                )
+
+            validation_feedback = "\n".join(
+                feedback_parts
+            )
+
+            continue
+
+        # -------------------------
+        # Grounding Validation
+        # -------------------------
+
+        grounding_result = validate_grounding(
+            answer,
+            sources
+        )
+
+        if not grounding_result["valid"]:
+
+            feedback_parts = [
+                "برخی ادعاهای پاسخ مستقیماً توسط منابع پشتیبانی نمی‌شوند."
+            ]
+
+            for item in grounding_result.get(
+                "unsupported_claims",
+                []
+            ):
+                claim = item.get(
+                    "claim",
+                    ""
+                )
+
+                reason = item.get(
+                    "reason",
+                    ""
+                )
+
+                feedback_parts.append(
+                    f"- ادعا: {claim}\n"
+                    f"  دلیل رد: {reason}"
+                )
+
+            validation_feedback = "\n".join(
+                feedback_parts
+            )
+
+            continue
+
+        # -------------------------
+        # Relevance Validation
+        # -------------------------
+
+        relevance_result = validate_answer_relevance(
+            query,
+            answer
+        )
+
+        if not relevance_result["valid"]:
+
+            feedback_parts = [
+                "پاسخ قبلی سؤال کاربر را به‌طور کامل و مستقیم پوشش نداده است."
+            ]
+
+            missing_points = relevance_result.get(
+                "missing_points",
+                []
+            )
+
+            if missing_points:
+                feedback_parts.append(
+                    "بخش‌های جاافتاده سؤال:"
+                )
+
+                for point in missing_points:
+                    feedback_parts.append(
+                        f"- {point}"
+                    )
+
+            irrelevant_points = relevance_result.get(
+                "irrelevant_points",
+                []
+            )
+
+            if irrelevant_points:
+                feedback_parts.append(
+                    "موضوعات نامرتبطی که باید حذف شوند:"
+                )
+
+                for point in irrelevant_points:
+                    feedback_parts.append(
+                        f"- {point}"
+                    )
+
+            validation_feedback = "\n".join(
+                feedback_parts
+            )
+
+            continue
+
+        # -------------------------
+        # All Validators Passed
+        # -------------------------
+
+        return {
+            "answer": answer,
+            "sources": sources,
+            "status": "answered"
+        }
 
     # -------------------------
     # Citation Validation Failed

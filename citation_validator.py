@@ -29,6 +29,14 @@ def normalize_citation_text(text):
         .replace("\u200c", " ")
     )
 
+    # Remove Markdown formatting that may
+    # wrap article numbers or law names.
+    text = re.sub(
+        r"[*_`]+",
+        "",
+        text
+    )
+
     text = re.sub(
         r"\s+",
         " ",

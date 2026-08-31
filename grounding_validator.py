@@ -17,68 +17,79 @@ VALIDATOR_MODEL = "qwen3:8b"
 # Helpers
 # =========================
 
-def extract_article_claims(answer):
+def normalize_text(text):
+    if not text:
+        return ""
+
+    text = normalize_digits(
+        str(text)
+    )
+
+    text = (
+        text
+        .replace("ي", "ی")
+        .replace("ك", "ک")
+        .replace("\u200c", " ")
+    )
+
+    text = re.sub(
+        r"\s+",
+        " ",
+        text
+    )
+
+    return text.strip()
+
+
+def build_grounding_context(sources):
     """
-    Extract lines or bullet points that cite
-    a legal article.
+    Build a law-aware source context.
 
-    Returns:
-        [
-            {
-                "article": "1067",
-                "claim": "..."
-            }
-        ]
-    """
+    Sources are identified by:
 
-    if not answer:
-        return []
-
-    claims = []
-
-    lines = answer.splitlines()
-
-    for line in lines:
-        normalized_line = normalize_digits(
-            line
-        )
-
-        matches = re.findall(
-            r"ماده\s+(\d+)",
-            normalized_line
-        )
-
-        for article in matches:
-            claims.append({
-                "article": article,
-                "claim": line.strip()
-            })
-
-    return claims
-
-
-def build_source_map(sources):
-    """
-    Map article number to its retrieved text.
+        law_id + article_key
     """
 
-    source_map = {}
+    parts = []
 
-    for source in sources:
+    for i, source in enumerate(
+        sources,
+        start=1
+    ):
         metadata = source.get(
             "metadata",
             {}
         )
 
-        article = metadata.get(
-            "article"
+        law_name = metadata.get(
+            "law_name",
+            "unknown"
         )
 
-        if article is None:
-            continue
+        law_id = metadata.get(
+            "law_id",
+            "unknown"
+        )
 
-        normalized_article = normalize_digits(
-            str(article)
+        article_label = metadata.get(
+            "article_label",
+            metadata.get(
+                "article",
+                "unknown"
+            )
+        )
+
+        article_key = metadata.get(
+            "article_key",
+            metadata.get(
+                "article",
+                "unknown"
+            )
+        )
+
+        status = metadata.get(
+            "status",
+            "unknown"
         )
 
         document = source.get(
@@ -86,58 +97,189 @@ def build_source_map(sources):
             ""
         )
 
-        source_map[
-            normalized_article
-        ] = document
+        parts.append(
+            f"""
+[SOURCE {i}]
 
-    return source_map
+Law: {law_name}
+Law ID: {law_id}
+Article: {article_label}
+Article key: {article_key}
+Status: {status}
+
+Text:
+{document}
+"""
+        )
+
+    return "\n".join(
+        parts
+    )
+
+
+def extract_json_object(text):
+    """
+    Extract a JSON object from model output.
+    """
+
+    if not text:
+        return None
+
+    text = text.strip()
+
+    # Remove optional Markdown fences.
+    text = re.sub(
+        r"^```(?:json)?\s*",
+        "",
+        text,
+        flags=re.IGNORECASE
+    )
+
+    text = re.sub(
+        r"\s*```$",
+        "",
+        text
+    )
+
+    try:
+        return json.loads(
+            text
+        )
+    except json.JSONDecodeError:
+        pass
+
+    start = text.find("{")
+    end = text.rfind("}")
+
+    if (
+        start == -1
+        or end == -1
+        or end <= start
+    ):
+        return None
+
+    try:
+        return json.loads(
+            text[start:end + 1]
+        )
+    except json.JSONDecodeError:
+        return None
 
 
 # =========================
-# Claim validation
+# Grounding Validation
 # =========================
 
-def validate_claim(
-    claim,
-    article,
-    source_text
+def validate_grounding(
+    answer,
+    sources
 ):
     """
-    Ask the validator model whether the claim
-    is directly supported by the cited source.
+    Validate whether substantive legal claims
+    in the generated answer are directly
+    supported by the supplied legal sources.
+
+    The validator must not use outside legal
+    knowledge.
+
+    Returns:
+
+        {
+            "valid": bool,
+            "unsupported_claims": [...],
+            "reason": str | None,
+            "raw_decision": dict | None
+        }
     """
 
+    if not answer:
+        return {
+            "valid": False,
+            "unsupported_claims": [],
+            "reason": "empty_answer",
+            "raw_decision": None
+        }
+
+    if not sources:
+        return {
+            "valid": False,
+            "unsupported_claims": [],
+            "reason": "no_sources",
+            "raw_decision": None
+        }
+
+    context = build_grounding_context(
+        sources
+    )
+
     prompt = f"""
-شما فقط یک ارزیاب هستید.
+شما یک ارزیاب سخت‌گیر Grounding برای پاسخ حقوقی هستید.
 
-وظیفه شما این است که بررسی کنید آیا ادعای زیر
-واقعاً و مستقیماً توسط متن ماده قانونی ارائه‌شده
-پشتیبانی می‌شود یا خیر.
+وظیفه شما فقط این است که بررسی کنید آیا تمام ادعاهای حقوقی موجود در ANSWER
+مستقیماً توسط SOURCEهای ارائه‌شده پشتیبانی می‌شوند یا خیر.
 
-شماره ماده:
-{article}
+هیچ دانش حقوقی خارج از SOURCEها استفاده نکنید.
 
-ادعا:
-{claim}
+SOURCEها:
 
-متن منبع:
-{source_text}
+{context}
 
-قواعد:
 
-1. فقط بر اساس متن منبع تصمیم بگیر.
-2. هیچ دانش حقوقی خارج از متن منبع استفاده نکن.
-3. اگر ادعا شامل تعمیم، برداشت اضافی یا نتیجه‌ای باشد
-که مستقیماً در متن منبع وجود ندارد، آن را UNSUPPORTED بدان.
-4. اگر ادعا محتوای منبع را به ماده دیگری نسبت داده باشد،
-آن را UNSUPPORTED بدان.
-5. فقط یکی از دو عبارت زیر را خروجی بده:
+ANSWER:
 
-SUPPORTED
+{answer}
 
-یا
 
-UNSUPPORTED
+قواعد ارزیابی:
+
+1. هر ادعای حقوقی باید مستقیماً از متن یکی از SOURCEها قابل اثبات باشد.
+
+2. صرف مرتبط بودن یک SOURCE با موضوع کافی نیست.
+ادعای پاسخ باید واقعاً توسط متن SOURCE پشتیبانی شود.
+
+3. اگر پاسخ چیزی را انکار کند که SOURCE صریحاً بیان کرده است،
+آن ادعاUNSUPPORTED است.
+
+4. اگر پاسخ شرط‌ها یا شاخه‌های یک ماده را با هم ترکیب کند،
+در حالی که متن SOURCE چنین ترکیبی را بیان نکرده است،
+آن ادعا UNSUPPORTED است.
+
+5. اگر حکم مربوط به یک حالت خاص به حالت دیگری نسبت داده شود،
+آن ادعا UNSUPPORTED است.
+
+6. اگر پاسخ نتیجه، تفسیر یا اثر حقوقی جدیدی اضافه کند که مستقیماً
+در SOURCE وجود ندارد، آن ادعا UNSUPPORTED است.
+
+7. اگر پاسخ بگوید موضوعی در منبع وجود ندارد ولی متن SOURCE
+صریحاً آن موضوع را بیان کرده باشد، آن ادعا UNSUPPORTED است.
+
+8. شماره ماده و نام قانون نیز باید با SOURCE مربوط هماهنگ باشد.
+
+9. توضیحات صرفاً زبانی که هیچ حکم حقوقی جدیدی اضافه نمی‌کنند
+می‌توانند SUPPORTED محسوب شوند.
+
+10. فقط بر اساس SOURCEهای بالا تصمیم بگیرید.
+
+خروجی باید فقط JSON معتبر با این ساختار باشد:
+
+{{
+  "valid": true,
+  "unsupported_claims": []
+}}
+
+یا:
+
+{{
+  "valid": false,
+  "unsupported_claims": [
+    {{
+      "claim": "متن یا خلاصه دقیق ادعای مشکل‌دار",
+      "reason": "دلیل کوتاه اینکه چرا مستقیماً توسط منابع پشتیبانی نمی‌شود"
+    }}
+  ]
+}}
+
+هیچ متن دیگری خارج از JSON تولید نکن.
 """
 
     response = ollama.chat(
@@ -153,105 +295,54 @@ UNSUPPORTED
         }
     )
 
-    decision = response[
+    raw_output = response[
         "message"
     ][
         "content"
-    ].strip().upper()
+    ].strip()
 
-    if "SUPPORTED" == decision:
-        return True
-
-    return False
-
-
-# =========================
-# Grounding validation
-# =========================
-
-def validate_grounding(
-    answer,
-    sources
-):
-    """
-    Validate claims that cite legal articles.
-
-    Returns:
-        {
-            "valid": bool,
-            "claims": [...],
-            "unsupported_claims": [...]
-        }
-    """
-
-    claims = extract_article_claims(
-        answer
+    decision = extract_json_object(
+        raw_output
     )
 
-    source_map = build_source_map(
-        sources
-    )
-
-    checked_claims = []
-    unsupported_claims = []
-
-    for item in claims:
-        article = item[
-            "article"
-        ]
-
-        claim = item[
-            "claim"
-        ]
-
-        source_text = source_map.get(
-            article
-        )
-
-        if source_text is None:
-            result = {
-                "article": article,
-                "claim": claim,
-                "supported": False,
-                "reason": "source_not_found"
-            }
-
-            checked_claims.append(
-                result
-            )
-
-            unsupported_claims.append(
-                result
-            )
-
-            continue
-
-        supported = validate_claim(
-            claim=claim,
-            article=article,
-            source_text=source_text
-        )
-
-        result = {
-            "article": article,
-            "claim": claim,"supported": supported
+    if not isinstance(
+        decision,
+        dict
+    ):
+        return {
+            "valid": False,
+            "unsupported_claims": [],
+            "reason": "invalid_validator_output",
+            "raw_decision": raw_output
         }
 
-        checked_claims.append(
-            result
+    valid = (
+        decision.get(
+            "valid"
         )
+        is True
+    )
 
-        if not supported:
-            unsupported_claims.append(
-                result
-            )
+    unsupported_claims = (
+        decision.get(
+            "unsupported_claims",
+            []
+        )
+    )
+
+    if not isinstance(
+        unsupported_claims,
+        list
+    ):
+        unsupported_claims = []
+
+    if unsupported_claims:
+        valid = False
 
     return {
-        "valid": (
-            len(unsupported_claims) == 0
-        ),
-        "claims": checked_claims,
-        "unsupported_claims": (
-            unsupported_claims
-        )
+        "valid": valid,
+        "unsupported_claims":
+            unsupported_claims,
+        "reason": None,
+        "raw_decision": decision
     }
