@@ -342,6 +342,9 @@ def main():
             response["embedding"]
         )
 
+        print("DEBUG TEXT LENGTH:", len(text))
+        print("DEBUG TEXT START:", text[:100])
+
         collection.upsert(
             ids=[
                 chunk["chunk_id"]

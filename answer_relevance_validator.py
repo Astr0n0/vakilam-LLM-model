@@ -92,67 +92,73 @@ def validate_answer_relevance(
         }
 
     prompt = f"""
-شما یک ارزیاب سخت‌گیر کیفیت پاسخ هستید.
+    QUESTION:
 
-فقط بررسی کنید که ANSWER واقعاً به QUESTION پاسخ داده است یا خیر.
-
-QUESTION:
-
-{query}
+    {query}
 
 
-ANSWER:
+    ANSWER:
 
-{answer}
+    {answer}
 
 
-قواعد:
+    فقط دو چیز را بررسی کن:
 
-1. تمام بخش‌های صریح سؤال باید در پاسخ پوشش داده شوند.
+    1. COVERAGE
+    آیا ANSWER تمام بخش‌های صریح QUESTION را پاسخ داده است؟
 
-2. اگر سؤال چندبخشی است، پاسخ باید به همه بخش‌های آن جواب بدهد.
+    2. IRRELEVANCE
+    آیا ANSWER حکم، شرط، حالت یا شاخه‌ای را اضافه کرده که QUESTION
+    درباره آن نپرسیده است؟
 
-3. پاسخ نباید به جای سؤال اصلی روی موضوعات فرعی یا متفاوت تمرکز کند.
+    قواعد:
 
-4. وجود اطلاعات حقوقی صحیح ولی نامرتبط با سؤال، پاسخ را معتبر نمی‌کند.
+    - اگر حتی یک بخش صریح QUESTION پاسخ داده نشده باشد،
+    آن را در missing_points ثبت کن.
 
-5. اگر پاسخ از پاسخ مستقیم به سؤال اجتناب کند و فقط اطلاعات جانبی بدهد،
-آن را نامعتبر بدانید.
+    - اگر حتی یک حکم یا شاخه مستقل خارج از محدوده QUESTION
+    در ANSWER آمده باشد، آن را در irrelevant_points ثبت کن.
 
-6. اگر سؤال درباره یک حالت خاص است، پاسخ نباید عمدتاً درباره حالت دیگری باشد.
+    - اگر QUESTION درباره یک حالت خاص است،
+    ANSWER فقط باید همان حالت را پاسخ دهد.
 
-7. اگر سؤال می‌پرسد «چه اقدامی انجام می‌شود»، پاسخ باید آن اقدام را صریحاً بیان کند.
+    - مثال:
+    اگر QUESTION فقط درباره «طلاق توافقی» است،
+    احکام مربوط به «درخواست زوجه» یا «درخواست زوج»
+    نامرتبط هستند مگر اینکه QUESTION آنها را نیز پرسیده باشد.
 
-8. اگر سؤال شامل دو درخواست مانند «به کجا ارجاع می‌شود» و
-«در نهایت دادگاه چه می‌کند» است، هر دو باید صریحاً پاسخ داده شوند.
+    - اطلاعات می‌تواند از نظر حقوقی صحیح باشد ولی همچنان
+    نسبت به QUESTION نامرتبط باشد.
 
-9. فقط relevance و coverage را ارزیابی کنید.
-درستی حقوقی و صحت استناد در Validatorهای جداگانه بررسی می‌شوند.
+    - فقط relevance و coverage را بررسی کن.
+    صحت حقوقی و صحت استناد را بررسی نکن.
 
-خروجی فقط JSON معتبر باشد.
+    valid فقط وقتی true است که:
+    - missing_points خالی باشد.
+    - irrelevant_points خالی باشد.
 
-اگر پاسخ کافی است:
+    خروجی فقط JSON معتبر:
 
-{{
-  "valid": true,
-  "missing_points": [],
-  "irrelevant_points": []
-}}
+    {{
+    "valid": true,
+    "missing_points": [],
+    "irrelevant_points": []
+    }}
 
-اگر کافی نیست:
+    یا:
 
-{{
-  "valid": false,
-  "missing_points": [
-    "بخش یا نکته‌ای از سؤال که پاسخ داده نشده است"
-  ],
-  "irrelevant_points": [
-    "موضوع مهم نامرتبطی که پاسخ به جای سؤال روی آن تمرکز کرده است"
-  ]
-}}
+    {{
+    "valid": false,
+    "missing_points": [
+        "بخش پاسخ‌داده‌نشده"
+    ],
+    "irrelevant_points": [
+        "حکم یا شاخه نامرتبط"
+    ]
+    }}
 
-هیچ متن دیگری خارج از JSON تولید نکن.
-"""
+    هیچ متن دیگری تولید نکن.
+    """
 
     response = ollama.chat(
         model=VALIDATOR_MODEL,
@@ -189,6 +195,84 @@ ANSWER:
             "raw_decision": raw_output
         }
 
+    scope_prompt = f"""
+    QUESTION:
+
+    {query}
+
+
+    ANSWER:
+
+    {answer}
+
+
+    فقط Scope را بررسی کن.
+
+    بررسی کن آیا ANSWER درباره حالت، شرط، شخص، درخواست یا شاخه حقوقی‌ای
+    صحبت کرده که QUESTION آن را نپرسیده است.
+
+    قواعد:
+
+    1. حالت‌ها و شرایطی را که QUESTION صریحاً درباره آنهاست مشخص کن.
+
+    2. ANSWER را جمله‌به‌جمله بررسی کن.
+
+    3. اگر ANSWER یک شاخه شرطی مستقل اضافه کرده که در QUESTION وجود ندارد،
+    scope_drift باید true باشد.
+
+    4. عبارت‌هایی مانند:
+    «اگر»
+    «در صورتی که»
+    «به درخواست»
+    «در صورت درخواست»
+    را به‌عنوان شاخه شرطی احتمالی دقیق بررسی کن.
+
+    5. اگر QUESTION فقط درباره یک حالت مشخص است،
+    اضافه کردن حکم حالت دیگری scope drift است،
+    حتی اگر آن حکم از نظر حقوقی صحیح باشد.
+
+    فقط Scope را بررسی کن.
+
+    خروجی فقط JSON معتبر:
+
+    {{
+    "scope_drift": true,
+    "irrelevant_points": [
+        "شاخه یا حکم خارج از محدوده سؤال"
+    ]
+    }}
+
+    یا:
+
+    {{
+    "scope_drift": false,
+    "irrelevant_points": []
+    }}
+    """
+
+    scope_response = ollama.chat(
+        model=VALIDATOR_MODEL,
+        messages=[
+            {
+                "role": "user",
+                "content": scope_prompt
+            }
+        ],
+        options={
+            "temperature": 0
+        }
+    )
+
+    scope_raw_output = scope_response[
+        "message"
+    ][
+        "content"
+    ].strip()
+
+    scope_decision = extract_json_object(
+        scope_raw_output
+    )
+
     missing_points = decision.get(
         "missing_points",
         []
@@ -198,6 +282,38 @@ ANSWER:
         "irrelevant_points",
         []
     )
+
+    if isinstance(
+        scope_decision,
+        dict
+    ):
+        scope_irrelevant = (
+            scope_decision.get(
+                "irrelevant_points",
+                []
+            )
+        )
+
+        if not isinstance(
+            scope_irrelevant,
+            list
+        ):
+            scope_irrelevant = []
+
+        if (
+            scope_decision.get(
+                "scope_drift"
+            ) is True
+        ):
+            for item in scope_irrelevant:
+                if (
+                    item
+                    and item
+                    not in irrelevant_points
+                ):
+                    irrelevant_points.append(
+                        item
+                    )
 
     if not isinstance(
         missing_points,

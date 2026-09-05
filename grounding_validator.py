@@ -28,8 +28,27 @@ def normalize_text(text):
     text = (
         text
         .replace("ي", "ی")
+        .replace("ى", "ی")
         .replace("ك", "ک")
         .replace("\u200c", " ")
+        .replace("\u200f", "")
+        .replace("\u200e", "")
+        .replace("\u0640", "")
+        .replace("\xa0", " ")
+    )
+
+    # Remove Markdown formatting.
+    text = re.sub(
+        r"[*_`]+",
+        "",
+        text
+    )
+
+    # Normalize punctuation differences.
+    text = re.sub(
+        r"[،,:؛;.!؟?«»\"'()\[\]{}]",
+        " ",
+        text
     )
 
     text = re.sub(
@@ -250,6 +269,125 @@ def extract_json_object(text):
     except json.JSONDecodeError:
         return None
 
+
+def recover_exact_evidence(
+    claim,
+    identity,
+    source_map
+):
+    """
+    Ask the validator model to extract one
+    exact contiguous quote from the source.
+
+    The returned quote is still verified
+    deterministically by Python.
+    """
+
+    if not identity:
+        return ""
+
+    documents = source_map.get(
+        identity,
+        []
+    )
+
+    if not documents:
+        return ""
+
+    source_text = "\n\n".join(
+        documents
+    )
+
+    law_id, article_key = identity
+
+    prompt = f"""
+فقط یک عبارت عیناً موجود در SOURCE استخراج کن که ادعای زیر را
+مستقیماً پشتیبانی می‌کند.
+
+هیچ بازنویسی، خلاصه‌سازی، اصلاح نگارشی یا تغییر فعل مجاز نیست.
+
+CLAIM:
+{claim}
+
+LAW ID:
+{law_id}
+
+ARTICLE KEY:
+{article_key}
+
+SOURCE:
+{source_text}
+
+قواعد:
+
+1. خروجی باید یک substring پیوسته و عیناً کپی‌شده از SOURCE باشد.
+2. حتی یک کلمه را تغییر نده.
+3. علائم و افعال را بازنویسی نکن.
+4. اگر هیچ شاهد مستقیمی وجود ندارد، فقط رشته خالی برگردان.
+
+خروجی فقط JSON معتبر باشد:
+
+{{
+  "evidence_quote": "عبارت عیناً کپی‌شده"
+}}
+
+یا:
+
+{{
+  "evidence_quote": ""
+}}
+
+هیچ متن دیگری تولید نکن.
+"""
+
+    response = ollama.chat(
+        model=VALIDATOR_MODEL,
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        options={
+            "temperature": 0
+        }
+    )
+
+    raw_output = response[
+        "message"
+    ][
+        "content"
+    ].strip()
+
+    decision = extract_json_object(
+        raw_output
+    )
+
+    if not isinstance(
+        decision,
+        dict
+    ):
+        return ""
+
+    evidence_quote = str(
+        decision.get(
+            "evidence_quote",
+            ""
+        )
+        or ""
+    ).strip()
+
+    if not evidence_quote:
+        return ""
+
+    if evidence_exists(
+        evidence_quote,
+        identity,
+        source_map
+    ):
+        return evidence_quote
+
+    return ""
 
 # =========================
 # Grounding Validation
@@ -530,6 +668,26 @@ supported باید false باشد و evidence_quote باید رشته خالی �
                     source_map
                 )
             )
+
+            # The validator may correctly identify
+            # support but accidentally paraphrase
+            # the evidence quote. In that case,
+            # make one strict extraction attempt.
+            if not evidence_verified:
+                recovered_evidence = (
+                    recover_exact_evidence(
+                        claim,
+                        identity,
+                        source_map
+                    )
+                )
+
+                if recovered_evidence:
+                    evidence_quote = (
+                        recovered_evidence
+                    )
+
+                    evidence_verified = True
 
         supported = (
             model_supported

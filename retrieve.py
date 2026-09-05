@@ -555,7 +555,6 @@ def semantic_search(
 
     return results
 
-
 # ============================================================
 # Keyword / BM25 Search
 # ============================================================
@@ -625,6 +624,15 @@ def keyword_search(
             scores[index],
         reverse=True,
     )
+
+    print("=== BM25 DEBUG ===")
+
+    for index in ranked_indices[:10]:
+        print(
+            metadatas[index].get("article"),
+            scores[index],
+            documents[index][:80]
+        )
 
     results = []
 
@@ -703,7 +711,9 @@ def reciprocal_rank_fusion(
                 "semantic_rank": None,
                 "keyword_rank": None,
                 "exact": True,
-            }# --------------------------------------------------------
+            }
+
+    # --------------------------------------------------------
     # Semantic Ranking
     # --------------------------------------------------------
 
@@ -769,6 +779,16 @@ def reciprocal_rank_fusion(
         ),
         reverse=True,
     )
+
+    print("=== RRF DEBUG ===")
+
+    for item in ranked[:5]:
+        r = item["result"]
+        print(
+            r["id"],
+            len(r.get("document", "")),
+            r.get("metadata", {}).get("article")
+        )
 
     final_results = []
 
@@ -869,12 +889,38 @@ def retrieve(query):
             )
         )
 
+        print("=== SEMANTIC DEBUG ===")
+        for x in semantic_results[:3]:
+            print(
+                x["id"],
+                len(x.get("document", "")),
+                x.get("document", "")[:100]
+            )
+
         keyword_results = (
             keyword_search(
                 query,
                 top_k=KEYWORD_TOP_K,
                 law_ids=detected_law_ids,
             )
+        )
+
+    print("=== EXACT DEBUG ===")
+    for x in exact_results:
+        print(
+            x["id"],
+            x.get("metadata", {}).get("article"),
+            x.get("document", "")[:100]
+        )
+
+    print("=== KEYWORD DEBUG ===")
+
+    for x in keyword_results[:10]:
+        print(
+            x["id"],
+            x.get("metadata", {}).get("article"),
+            len(x.get("document", "")),
+            x.get("document", "")[:100]
         )
 
     return reciprocal_rank_fusion(
